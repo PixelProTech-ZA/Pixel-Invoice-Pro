@@ -1768,7 +1768,7 @@ function aiHint(status, msg){
   if(status>=500) return prov+' had a server problem. Try again shortly.';
   return '';
 }
-async function aiRequest(body, _retried, _r429){
+async function aiRequest(body, _retried, _r429, _r503){
   const prov = 'gemini';
   let url, headers = {'Content-Type':'application/json'}, payload = body;
   if(aiCfg.mode==='worker'){
@@ -1786,7 +1786,9 @@ async function aiRequest(body, _retried, _r429){
   try{ res = await fetch(url, {method:'POST', headers, body:JSON.stringify(payload)}); }
   catch(e){ throw new Error("Couldn't reach "+(aiCfg.mode==='worker'?'the Worker':'the provider')+" ("+url.replace(/^https:\/\//,'').split('/')[0]+"). "+(aiCfg.mode==='worker'?'Check the Worker URL.':'Your browser may block direct calls — switch Connection to Secure proxy.')); }
   const txt = await res.text(); let data; try{ data = JSON.parse(txt); }catch(e){ data = null; }
-  if(res.status===429 && !_r429){ await new Promise(r=>setTimeout(r,6000)); return aiRequest(body, _retried, true); }   // free tier has per-minute limits: wait once, retry once
+  if(res.status===429 && !_r429){ await new Promise(r=>setTimeout(r,6000)); return aiRequest(body, _retried, true, _r503); }   // free tier has per-minute limits: wait once, retry once
+  /* 503 = Google's model is overloaded (common on the free tier): retry the same model once, then fall back to the lighter flash-lite model. */
+  if(res.status===503 && (_r503||0)<2){ await new Promise(r=>setTimeout(r,3000)); return aiRequest((_r503||0)===1 ? {...body, model:'gemini-flash-lite-latest'} : body, _retried, _r429, (_r503||0)+1); }
   if(!res.ok || !data || data.error){
     let m = data && data.error ? (data.error.message || data.error) : txt.slice(0,200);
     if(Array.isArray(data) && data[0] && data[0].error) m = data[0].error.message;   // Gemini sometimes wraps errors in an array
