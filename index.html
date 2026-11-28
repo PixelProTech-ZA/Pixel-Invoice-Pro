@@ -1449,7 +1449,7 @@ document.getElementById('importFileInput').addEventListener('change', function()
 /* ===================== AI ASSISTANT ===================== */
 /* Config is stored under its OWN localStorage key so API keys never end up in JSON backups. */
 const AI_STORE = 'pixelInvoiceProAI';
-const AI_DEFAULTS = {mode:'worker', workerUrl:'', token:'', orKey:'', model:'anthropic/claude-sonnet-4.5', auto:false};
+const AI_DEFAULTS = {mode:'worker', workerUrl:'https://pixel-ai.lindokuhlerojasmabika.workers.dev', token:'', orKey:'', model:'anthropic/claude-sonnet-4.5', auto:false};
 let aiCfg = (()=>{ try{ return {...AI_DEFAULTS, ...JSON.parse(localStorage.getItem(AI_STORE)||'{}')}; }catch(e){ return {...AI_DEFAULTS}; } })();
 function aiSaveCfg(){ localStorage.setItem(AI_STORE, JSON.stringify(aiCfg)); }
 let aiHistory = [], aiBusy = false, aiPendingResolve = null, aiAttachment = null;

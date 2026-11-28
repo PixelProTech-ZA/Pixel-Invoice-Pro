@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pixel-invoice-pro-v2';
+const CACHE_NAME = 'pixel-invoice-pro-v3';
 const ASSETS = [
   './',
   './index.html',
