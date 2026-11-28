@@ -6,14 +6,20 @@
  * only well-formed chat requests from your site.
  *
  * Secrets / variables (Worker → Settings → Variables and Secrets):
- *   OPENROUTER_API_KEY  (Secret, required)  your OpenRouter key
+ *   OPENROUTER_API_KEY  (Secret) your OpenRouter key
+ *   GEMINI_API_KEY      (Secret) your Google AI Studio key (optional; free tier available)
+ *   (set at least one of the two keys; the app chooses which provider to use)
  *   APP_TOKEN           (Secret, recommended) any long random string; also paste it in the app
  *   ALLOWED_ORIGINS     (Variable, optional) comma-separated, default https://pixelprotech-za.github.io
  *   ALLOWED_MODELS      (Variable, optional) comma-separated model slugs; empty = any
  *   DEFAULT_MODEL       (Variable, optional) used if the app sends no model
+ *   DEFAULT_PROVIDER    (Variable, optional) 'openrouter' (default) or 'gemini'
  */
 
-const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
+const PROVIDERS = {
+  openrouter: { url: 'https://openrouter.ai/api/v1/chat/completions', keyName: 'OPENROUTER_API_KEY' },
+  gemini: { url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', keyName: 'GEMINI_API_KEY' },
+};
 const MAX_BODY_BYTES = 6 * 1024 * 1024; // room for a compressed receipt photo
 const MAX_OUTPUT_TOKENS = 3000;
 
@@ -46,8 +52,6 @@ export default {
     if (env.APP_TOKEN && request.headers.get('X-App-Token') !== env.APP_TOKEN) {
       return json({ error: 'Bad or missing app token' }, 401, cors);
     }
-    if (!env.OPENROUTER_API_KEY) return json({ error: 'Worker is missing OPENROUTER_API_KEY' }, 500, cors);
-
     if (Number(request.headers.get('content-length') || 0) > MAX_BODY_BYTES) {
       return json({ error: 'Request too large' }, 413, cors);
     }
@@ -57,6 +61,11 @@ export default {
     if (!Array.isArray(body.messages) || !body.messages.length) {
       return json({ error: 'messages[] required' }, 400, cors);
     }
+
+    const providerName = PROVIDERS[body.provider] ? body.provider : (PROVIDERS[env.DEFAULT_PROVIDER] ? env.DEFAULT_PROVIDER : 'openrouter');
+    const provider = PROVIDERS[providerName];
+    const apiKey = env[provider.keyName];
+    if (!apiKey) return json({ error: `Worker is missing ${provider.keyName}` }, 500, cors);
 
     const model = body.model || env.DEFAULT_MODEL;
     if (!model) return json({ error: 'No model specified' }, 400, cors);
@@ -75,14 +84,14 @@ export default {
       max_tokens: Math.min(Number(body.max_tokens) || 1500, MAX_OUTPUT_TOKENS),
     };
 
-    const upstream = await fetch(OPENROUTER_URL, {
+    const upstreamHeaders = { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' };
+    if (providerName === 'openrouter') {
+      upstreamHeaders['HTTP-Referer'] = allowed[0];
+      upstreamHeaders['X-Title'] = 'Pixel Invoice Pro';
+    }
+    const upstream = await fetch(provider.url, {
       method: 'POST',
-      headers: {
-        Authorization: `Bearer ${env.OPENROUTER_API_KEY}`,
-        'Content-Type': 'application/json',
-        'HTTP-Referer': allowed[0],
-        'X-Title': 'Pixel Invoice Pro',
-      },
+      headers: upstreamHeaders,
       body: JSON.stringify(payload),
     });
 
