@@ -384,19 +384,19 @@ a.btn{text-decoration:none;}
           <div class="row">
             <div class="field"><label>Connection</label>
               <select id="aiMode"><option value="worker">Secure proxy (Cloudflare Worker) — recommended</option><option value="direct">Manual — key stored in this browser</option></select></div>
-            <div class="field"><label>Model (OpenRouter slug)</label>
-              <input type="text" id="aiModel" list="aiModels" placeholder="anthropic/claude-sonnet-4.5">
-              <datalist id="aiModels"><option value="anthropic/claude-sonnet-4.5"><option value="anthropic/claude-haiku-4.5"><option value="openai/gpt-4o-mini"><option value="google/gemini-2.5-flash"></datalist></div>
+            <div class="field"><label>Model (Google Gemini — free tier)</label>
+              <input type="text" id="aiModel" list="aiModels" placeholder="gemini-flash-latest">
+              <datalist id="aiModels"><option value="gemini-flash-latest"><option value="gemini-flash-lite-latest"><option value="gemini-pro-latest"></datalist></div>
           </div>
           <div id="aiWorkerBox" class="row">
             <div class="field"><label>Worker URL</label><input type="text" id="aiWorkerUrl" placeholder="https://pixel-ai.yourname.workers.dev"></div>
             <div class="field"><label>App token (if you set APP_TOKEN)</label><input type="text" id="aiToken" autocomplete="off"></div>
           </div>
-          <div class="field"><label>AI provider</label><select id="aiProvider"><option value="openrouter">OpenRouter (many models)</option><option value="gemini">Google Gemini (free tier available)</option></select></div>
+          <input type="hidden" id="aiProvider" value="gemini">
           <div id="aiDirectBox" class="hidden">
-            <div class="field" id="aiOrBox"><label>OpenRouter API key</label><input type="text" id="aiOrKey" autocomplete="off" placeholder="sk-or-v1-…"></div>
+            <input type="hidden" id="aiOrKey" value=""><div id="aiOrBox" class="hidden"></div>
             <div class="field" id="aiGemBox"><label>Google Gemini API key (from aistudio.google.com)</label><input type="text" id="aiGemKey" autocomplete="off" placeholder="AIza…"></div>
-            <p class="small mb">Stored only in this browser and kept out of backups. Anyone using this browser profile could read it — set a low spending limit on the key in OpenRouter.</p>
+            <p class="small mb">Stored only in this browser and kept out of backups. Anyone using this browser profile could read it. The free Gemini tier needs no card; the Secure proxy keeps the key off this device entirely.</p>
           </div>
           <div class="flex gap" style="align-items:center;flex-wrap:wrap;">
             <button class="btn btn-primary btn-sm" id="aiSaveCfg">Save</button>
@@ -1451,8 +1451,9 @@ document.getElementById('importFileInput').addEventListener('change', function()
 /* ===================== AI ASSISTANT ===================== */
 /* Config is stored under its OWN localStorage key so API keys never end up in JSON backups. */
 const AI_STORE = 'pixelInvoiceProAI';
-const AI_DEFAULTS = {mode:'worker', workerUrl:'https://pixel-ai.lindokuhlerojasmabika.workers.dev', token:'', provider:'openrouter', orKey:'', gemKey:'', model:'anthropic/claude-sonnet-4.5', auto:false};
-let aiCfg = (()=>{ try{ return {...AI_DEFAULTS, ...JSON.parse(localStorage.getItem(AI_STORE)||'{}')}; }catch(e){ return {...AI_DEFAULTS}; } })();
+const AI_DEFAULTS = {mode:'worker', workerUrl:'https://pixel-ai.lindokuhlerojasmabika.workers.dev', token:'', provider:'gemini', orKey:'', gemKey:'', model:'gemini-flash-latest', auto:false};
+/* Free-only build: Google Gemini is the single provider. Old saved OpenRouter settings are migrated away. */
+let aiCfg = (()=>{ try{ const c = {...AI_DEFAULTS, ...JSON.parse(localStorage.getItem(AI_STORE)||'{}')}; c.provider='gemini'; c.orKey=''; if(!c.model || c.model.includes('/')) c.model=AI_DEFAULTS.model; return c; }catch(e){ return {...AI_DEFAULTS}; } })();
 function aiSaveCfg(){ localStorage.setItem(AI_STORE, JSON.stringify(aiCfg)); }
 let aiHistory = [], aiBusy = false, aiPendingResolve = null, aiAttachment = null;
 
@@ -1746,30 +1747,29 @@ function aiDescribe(n,a){
 }
 
 /* ---------- model call ---------- */
-const AI_URLS = {openrouter:'https://openrouter.ai/api/v1/chat/completions', gemini:'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions'};
-const AI_MODEL_DEFAULTS = {openrouter:'anthropic/claude-sonnet-4.5', gemini:'gemini-flash-latest'};
-/* Keeps the model name valid for the chosen provider (OpenRouter slugs contain "/", Gemini names don't). */
+const AI_URLS = {gemini:'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions'};
+const AI_MODEL_DEFAULTS = {gemini:'gemini-flash-latest'};
+/* Keeps the model name valid (Gemini names have no "/"; anything else falls back to the free default). */
 function aiEffModel(){
   const m = (aiCfg.model||'').trim();
-  if(aiCfg.provider==='gemini') return (!m || m.includes('/')) ? AI_MODEL_DEFAULTS.gemini : m.replace(/^models\//,'');
-  return (!m || !m.includes('/')) ? AI_MODEL_DEFAULTS.openrouter : m;
+  return (!m || m.includes('/')) ? AI_MODEL_DEFAULTS.gemini : m.replace(/^models\//,'');
 }
 function aiHint(status, msg){
-  const m = String(msg||'').toLowerCase(), prov = aiCfg.provider==='gemini' ? 'Google Gemini' : 'OpenRouter';
+  const m = String(msg||'').toLowerCase(), prov = 'Google Gemini';
   if(m.includes('app token')) return 'The app token here does not match the one on your Worker. Re-copy it from the terminal (xclip) and paste again.';
   if(m.includes('origin not allowed')) return 'Open the app from https://pixelprotech-za.github.io — the Worker only accepts that address.';
-  if(m.includes('missing') && m.includes('_api_key')) return 'The Worker has no key for '+prov+'. Run: npx wrangler secret put '+(aiCfg.provider==='gemini'?'GEMINI_API_KEY':'OPENROUTER_API_KEY');
+  if(m.includes('missing') && m.includes('_api_key')) return 'The Worker has no key for '+prov+'. Run: npx wrangler secret put GEMINI_API_KEY --name pixel-ai';
   if(status===401) return prov+' rejected the key. It is wrong, expired, or belongs to a different provider.';
-  if(status===402) return 'The '+prov+' key is out of credit (or at its spending limit). Top up at openrouter.ai/credits, raise the key limit, or pick a cheaper model such as openai/gpt-4o-mini.';
+  if(status===402) return 'Google is asking for payment on this key. The app only uses the free Gemini tier — create a fresh key at aistudio.google.com (no card needed) and store it on the Worker.';
   if(status===403) return 'Access refused. The key may be restricted, or '+prov+' is not available in your region.';
   if(status===404) return 'Model not found. Check the model name for '+prov+'.';
   if(status===400) return 'The request was refused — usually a wrong model name for '+prov+'.';
-  if(status===429) return 'Rate limit or free quota reached. Wait a minute, or pick another model.';
+  if(status===429) return 'Free Gemini limit reached (per-minute or daily). Wait a minute and try again, or set the model to gemini-flash-lite-latest, which has a higher free allowance.';
   if(status>=500) return prov+' had a server problem. Try again shortly.';
   return '';
 }
-async function aiRequest(body, _retried){
-  const prov = aiCfg.provider==='gemini' ? 'gemini' : 'openrouter';
+async function aiRequest(body, _retried, _r429){
+  const prov = 'gemini';
   let url, headers = {'Content-Type':'application/json'}, payload = body;
   if(aiCfg.mode==='worker'){
     url = (aiCfg.workerUrl||AI_DEFAULTS.workerUrl).trim();
@@ -1778,15 +1778,15 @@ async function aiRequest(body, _retried){
     payload = {...body, provider:prov};
   } else {
     url = AI_URLS[prov];
-    const key = prov==='gemini' ? aiCfg.gemKey : aiCfg.orKey;
-    if(!key) throw new Error('No API key entered for '+(prov==='gemini'?'Google Gemini':'OpenRouter')+'.');
+    const key = aiCfg.gemKey;
+    if(!key) throw new Error('No Google Gemini API key entered. Get a free one at aistudio.google.com.');
     headers['Authorization'] = 'Bearer '+key;
-    if(prov==='openrouter'){ headers['HTTP-Referer'] = location.origin; headers['X-Title'] = 'Pixel Invoice Pro'; }
   }
   let res;
   try{ res = await fetch(url, {method:'POST', headers, body:JSON.stringify(payload)}); }
   catch(e){ throw new Error("Couldn't reach "+(aiCfg.mode==='worker'?'the Worker':'the provider')+" ("+url.replace(/^https:\/\//,'').split('/')[0]+"). "+(aiCfg.mode==='worker'?'Check the Worker URL.':'Your browser may block direct calls — switch Connection to Secure proxy.')); }
   const txt = await res.text(); let data; try{ data = JSON.parse(txt); }catch(e){ data = null; }
+  if(res.status===429 && !_r429){ await new Promise(r=>setTimeout(r,6000)); return aiRequest(body, _retried, true); }   // free tier has per-minute limits: wait once, retry once
   if(!res.ok || !data || data.error){
     let m = data && data.error ? (data.error.message || data.error) : txt.slice(0,200);
     if(Array.isArray(data) && data[0] && data[0].error) m = data[0].error.message;   // Gemini sometimes wraps errors in an array
@@ -1804,7 +1804,7 @@ async function aiRequest(body, _retried){
   if(!data.choices || !data.choices[0]) throw new Error('Empty response from the model. Try again or pick another model.');
   return data;
 }
-function aiReady(){ return aiCfg.mode==='worker' ? true : (aiCfg.provider==='gemini' ? !!aiCfg.gemKey : !!aiCfg.orKey); }
+function aiReady(){ return aiCfg.mode==='worker' ? true : !!aiCfg.gemKey; }
 function aiTrimHistory(){
   while(aiHistory.length>40){ aiHistory.shift(); while(aiHistory.length && !(aiHistory[0].role==='user')) aiHistory.shift(); }
 }
@@ -1907,7 +1907,7 @@ function aiRenderChips(){
 }
 function aiUpdateModeLabel(){
   const l = $ai('aiModeLabel');
-  l.textContent = !aiReady() ? 'Not connected — open ⚙ Connection' : (aiCfg.mode==='worker' ? 'Secure proxy · ' : 'Manual · ') + (aiCfg.provider==='gemini'?'Google Gemini':'OpenRouter') + ' · ' + aiEffModel();
+  l.textContent = !aiReady() ? 'Not connected — open ⚙ Connection' : (aiCfg.mode==='worker' ? 'Secure proxy · ' : 'Manual · ') + 'Google Gemini (free) · ' + aiEffModel();
 }
 function aiFillSettings(){
   $ai('aiMode').value = aiCfg.mode; $ai('aiWorkerUrl').value = aiCfg.workerUrl || AI_DEFAULTS.workerUrl; $ai('aiToken').value = aiCfg.token;
@@ -1916,7 +1916,7 @@ function aiFillSettings(){
   $ai('aiWorkerBox').classList.toggle('hidden', aiCfg.mode!=='worker'); $ai('aiDirectBox').classList.toggle('hidden', aiCfg.mode==='worker');
   $ai('aiOrBox').classList.toggle('hidden', aiCfg.provider==='gemini'); $ai('aiGemBox').classList.toggle('hidden', aiCfg.provider!=='gemini');
   $ai('aiModel').placeholder = AI_MODEL_DEFAULTS[aiCfg.provider];
-  $ai('aiModels').innerHTML = (aiCfg.provider==='gemini' ? ['gemini-flash-latest','gemini-flash-lite-latest','gemini-pro-latest'] : ['anthropic/claude-sonnet-4.5','anthropic/claude-haiku-4.5','openai/gpt-4o-mini','google/gemini-2.5-flash']).map(m=>`<option value="${m}">`).join('');
+  $ai('aiModels').innerHTML = ['gemini-flash-latest','gemini-flash-lite-latest','gemini-pro-latest'].map(m=>`<option value="${m}">`).join('');
 }
 function aiOnShow(){ aiFillSettings(); aiUpdateModeLabel(); aiRenderChips(); aiWelcome(); if(!aiReady()) $ai('aiSettings').classList.remove('hidden'); }
 
@@ -1961,7 +1961,7 @@ $ai('aiTestBtn').addEventListener('click', async ()=>{
 /* One-time setup link: https://…/Pixel-Invoice-Pro/#ai=TOKEN  (hash never leaves the browser) */
 (function aiSetupFromLink(){
   const m = /^#ai=([A-Za-z0-9_-]{16,128})$/.exec(location.hash); if(!m) return;
-  Object.assign(aiCfg, {mode:'worker', workerUrl:AI_DEFAULTS.workerUrl, token:m[1], provider:'openrouter', orKey:'', model:'openai/gpt-4o-mini'});
+  Object.assign(aiCfg, {mode:'worker', workerUrl:AI_DEFAULTS.workerUrl, token:m[1], provider:'gemini', orKey:'', model:'gemini-flash-latest'});
   aiSaveCfg(); history.replaceState(null,'',location.pathname+location.search);
   setTimeout(()=>{ navigate('ai'); $ai('aiSettings').classList.remove('hidden'); $ai('aiTestBtn').click(); },0);
 })();

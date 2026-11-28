@@ -46,7 +46,7 @@ Once hosted over `https://`, open it, and browsers will offer "Install" / "Add t
 
 An **AI Assistant** page that knows your clients, invoices and quotes, answers invoicing/VAT/cash-flow questions, and can act: create invoices and quotes, add clients, record payments (with receipts), log expenses (even from a photo), and write payment reminders with one-tap email / WhatsApp buttons. Changes need your approval unless you turn on auto-approve. It can never delete anything.
 
-**Setup (secure, recommended):** deploy `worker/worker.js` as a Cloudflare Worker, add secrets `OPENROUTER_API_KEY` and `APP_TOKEN`, then paste the Worker URL + token under AI Assistant → ⚙ Connection. **Manual mode:** paste an OpenRouter key straight into the same panel (stored only in that browser, excluded from backups).
+**Free-only.** The assistant uses Google Gemini's free tier — no card, no paid providers. **Setup (secure, recommended):** deploy `worker/worker.js` as a Cloudflare Worker named `pixel-ai`, add secrets `GEMINI_API_KEY` (free key from aistudio.google.com) and `APP_TOKEN` (any long random string, e.g. `openssl rand -hex 24`), then open `https://…/Pixel-Invoice-Pro/#ai=YOUR_TOKEN` once to connect. **Manual mode:** paste a Gemini key into AI Assistant → ⚙ Connection (stored only in that browser, excluded from backups). Free-tier limits apply (per-minute and daily); the app waits and retries once on a rate limit.
 
 ## The 13 PDF templates
 
