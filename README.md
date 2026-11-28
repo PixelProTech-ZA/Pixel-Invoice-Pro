@@ -42,6 +42,12 @@ Once hosted over `https://`, open it, and browsers will offer "Install" / "Add t
 - **Backups** — export/import the entire dataset as JSON
 - **Dark / light mode**, autosave on every change
 
+## AI Assistant (new)
+
+An **AI Assistant** page that knows your clients, invoices and quotes, answers invoicing/VAT/cash-flow questions, and can act: create invoices and quotes, add clients, record payments (with receipts), log expenses (even from a photo), and write payment reminders with one-tap email / WhatsApp buttons. Changes need your approval unless you turn on auto-approve. It can never delete anything.
+
+**Setup (secure, recommended):** deploy `worker/worker.js` as a Cloudflare Worker, add secrets `OPENROUTER_API_KEY` and `APP_TOKEN`, then paste the Worker URL + token under AI Assistant → ⚙ Connection. **Manual mode:** paste an OpenRouter key straight into the same panel (stored only in that browser, excluded from backups).
+
 ## The 13 PDF templates
 
 Minimal · Corporate · Luxury Black · Business Signature · Black Executive · Repair Shop · Construction · Medical · Legal · Agency · Freelancer · Creative Studio · Technology
