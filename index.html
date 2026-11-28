@@ -383,7 +383,7 @@ a.btn{text-decoration:none;}
         <div class="card ai-settings hidden" id="aiSettings">
           <div class="row">
             <div class="field"><label>Connection</label>
-              <select id="aiMode"><option value="worker">Secure proxy (Cloudflare Worker) — recommended</option><option value="direct">Manual — OpenRouter key in this browser</option></select></div>
+              <select id="aiMode"><option value="worker">Secure proxy (Cloudflare Worker) — recommended</option><option value="direct">Manual — key stored in this browser</option></select></div>
             <div class="field"><label>Model (OpenRouter slug)</label>
               <input type="text" id="aiModel" list="aiModels" placeholder="anthropic/claude-sonnet-4.5">
               <datalist id="aiModels"><option value="anthropic/claude-sonnet-4.5"><option value="anthropic/claude-haiku-4.5"><option value="openai/gpt-4o-mini"><option value="google/gemini-2.5-flash"></datalist></div>
@@ -392,8 +392,10 @@ a.btn{text-decoration:none;}
             <div class="field"><label>Worker URL</label><input type="text" id="aiWorkerUrl" placeholder="https://pixel-ai.yourname.workers.dev"></div>
             <div class="field"><label>App token (if you set APP_TOKEN)</label><input type="text" id="aiToken" autocomplete="off"></div>
           </div>
+          <div class="field"><label>AI provider</label><select id="aiProvider"><option value="openrouter">OpenRouter (many models)</option><option value="gemini">Google Gemini (free tier available)</option></select></div>
           <div id="aiDirectBox" class="hidden">
-            <div class="field"><label>OpenRouter API key</label><input type="text" id="aiOrKey" autocomplete="off" placeholder="sk-or-v1-…"></div>
+            <div class="field" id="aiOrBox"><label>OpenRouter API key</label><input type="text" id="aiOrKey" autocomplete="off" placeholder="sk-or-v1-…"></div>
+            <div class="field" id="aiGemBox"><label>Google Gemini API key (from aistudio.google.com)</label><input type="text" id="aiGemKey" autocomplete="off" placeholder="AIza…"></div>
             <p class="small mb">Stored only in this browser and kept out of backups. Anyone using this browser profile could read it — set a low spending limit on the key in OpenRouter.</p>
           </div>
           <div class="flex gap" style="align-items:center;flex-wrap:wrap;">
@@ -1449,7 +1451,7 @@ document.getElementById('importFileInput').addEventListener('change', function()
 /* ===================== AI ASSISTANT ===================== */
 /* Config is stored under its OWN localStorage key so API keys never end up in JSON backups. */
 const AI_STORE = 'pixelInvoiceProAI';
-const AI_DEFAULTS = {mode:'worker', workerUrl:'https://pixel-ai.lindokuhlerojasmabika.workers.dev', token:'', orKey:'', model:'anthropic/claude-sonnet-4.5', auto:false};
+const AI_DEFAULTS = {mode:'worker', workerUrl:'https://pixel-ai.lindokuhlerojasmabika.workers.dev', token:'', provider:'openrouter', orKey:'', gemKey:'', model:'anthropic/claude-sonnet-4.5', auto:false};
 let aiCfg = (()=>{ try{ return {...AI_DEFAULTS, ...JSON.parse(localStorage.getItem(AI_STORE)||'{}')}; }catch(e){ return {...AI_DEFAULTS}; } })();
 function aiSaveCfg(){ localStorage.setItem(AI_STORE, JSON.stringify(aiCfg)); }
 let aiHistory = [], aiBusy = false, aiPendingResolve = null, aiAttachment = null;
@@ -1738,25 +1740,58 @@ function aiDescribe(n,a){
 }
 
 /* ---------- model call ---------- */
+const AI_URLS = {openrouter:'https://openrouter.ai/api/v1/chat/completions', gemini:'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions'};
+const AI_MODEL_DEFAULTS = {openrouter:'anthropic/claude-sonnet-4.5', gemini:'gemini-flash-latest'};
+/* Keeps the model name valid for the chosen provider (OpenRouter slugs contain "/", Gemini names don't). */
+function aiEffModel(){
+  const m = (aiCfg.model||'').trim();
+  if(aiCfg.provider==='gemini') return (!m || m.includes('/')) ? AI_MODEL_DEFAULTS.gemini : m.replace(/^models\//,'');
+  return (!m || !m.includes('/')) ? AI_MODEL_DEFAULTS.openrouter : m;
+}
+function aiHint(status, msg){
+  const m = String(msg||'').toLowerCase(), prov = aiCfg.provider==='gemini' ? 'Google Gemini' : 'OpenRouter';
+  if(m.includes('app token')) return 'The app token here does not match the one on your Worker. Re-copy it from the terminal (xclip) and paste again.';
+  if(m.includes('origin not allowed')) return 'Open the app from https://pixelprotech-za.github.io — the Worker only accepts that address.';
+  if(m.includes('missing') && m.includes('_api_key')) return 'The Worker has no key for '+prov+'. Run: npx wrangler secret put '+(aiCfg.provider==='gemini'?'GEMINI_API_KEY':'OPENROUTER_API_KEY');
+  if(status===401) return prov+' rejected the key. It is wrong, expired, or belongs to a different provider.';
+  if(status===402) return 'Out of credit on '+prov+'. Raise the key limit or add credit, or switch to a free model.';
+  if(status===403) return 'Access refused. The key may be restricted, or '+prov+' is not available in your region.';
+  if(status===404) return 'Model not found. Check the model name for '+prov+'.';
+  if(status===400) return 'The request was refused — usually a wrong model name for '+prov+'.';
+  if(status===429) return 'Rate limit or free quota reached. Wait a minute, or pick another model.';
+  if(status>=500) return prov+' had a server problem. Try again shortly.';
+  return '';
+}
 async function aiRequest(body){
-  let url, headers = {'Content-Type':'application/json'};
-  if(aiCfg.mode==='direct'){
-    url = 'https://openrouter.ai/api/v1/chat/completions';
-    headers['Authorization'] = 'Bearer '+aiCfg.orKey;
-    headers['HTTP-Referer'] = location.origin; headers['X-Title'] = 'Pixel Invoice Pro';
+  const prov = aiCfg.provider==='gemini' ? 'gemini' : 'openrouter';
+  let url, headers = {'Content-Type':'application/json'}, payload = body;
+  if(aiCfg.mode==='worker'){
+    url = (aiCfg.workerUrl||'').trim();
+    if(!/^https:\/\/\S+$/.test(url)) throw new Error('The Worker URL is missing or invalid. It must start with https:// and have no spaces.');
+    if(aiCfg.token) headers['X-App-Token'] = aiCfg.token;
+    payload = {...body, provider:prov};
   } else {
-    url = aiCfg.workerUrl; if(aiCfg.token) headers['X-App-Token'] = aiCfg.token;
+    url = AI_URLS[prov];
+    const key = prov==='gemini' ? aiCfg.gemKey : aiCfg.orKey;
+    if(!key) throw new Error('No API key entered for '+(prov==='gemini'?'Google Gemini':'OpenRouter')+'.');
+    headers['Authorization'] = 'Bearer '+key;
+    if(prov==='openrouter'){ headers['HTTP-Referer'] = location.origin; headers['X-Title'] = 'Pixel Invoice Pro'; }
   }
-  const res = await fetch(url, {method:'POST', headers, body:JSON.stringify(body)});
+  let res;
+  try{ res = await fetch(url, {method:'POST', headers, body:JSON.stringify(payload)}); }
+  catch(e){ throw new Error("Couldn't reach "+(aiCfg.mode==='worker'?'the Worker':'the provider')+" ("+url.replace(/^https:\/\//,'').split('/')[0]+"). "+(aiCfg.mode==='worker'?'Check the Worker URL.':'Your browser may block direct calls — switch Connection to Secure proxy.')); }
   const txt = await res.text(); let data; try{ data = JSON.parse(txt); }catch(e){ data = null; }
   if(!res.ok || !data || data.error){
-    const m = data && data.error ? (data.error.message || data.error) : txt.slice(0,200);
-    throw new Error((res.status?`(${res.status}) `:'') + (typeof m==='string'?m:JSON.stringify(m)));
+    let m = data && data.error ? (data.error.message || data.error) : txt.slice(0,200);
+    if(Array.isArray(data) && data[0] && data[0].error) m = data[0].error.message;   // Gemini sometimes wraps errors in an array
+    m = typeof m==='string' ? m : JSON.stringify(m);
+    const h = aiHint(res.status, m);
+    throw new Error((res.status?`(${res.status}) `:'') + (h ? h+' — ' : '') + m.slice(0,220));
   }
-  if(!data.choices || !data.choices[0]) throw new Error('Empty response from model');
+  if(!data.choices || !data.choices[0]) throw new Error('Empty response from the model. Try again or pick another model.');
   return data;
 }
-function aiReady(){ return aiCfg.mode==='direct' ? !!aiCfg.orKey : !!aiCfg.workerUrl; }
+function aiReady(){ return aiCfg.mode==='worker' ? !!aiCfg.workerUrl : (aiCfg.provider==='gemini' ? !!aiCfg.gemKey : !!aiCfg.orKey); }
 function aiTrimHistory(){
   while(aiHistory.length>40){ aiHistory.shift(); while(aiHistory.length && !(aiHistory[0].role==='user')) aiHistory.shift(); }
 }
@@ -1787,10 +1822,10 @@ async function aiRun(){
       const think = aiAdd('assistant','<span class="ai-dots">Thinking</span>','think');
       let data;
       try{
-        data = await aiRequest({model:aiCfg.model, messages:[{role:'system', content:aiSystemPrompt()}, ...aiHistory], tools:AI_TOOLS, tool_choice:'auto', temperature:0.3, max_tokens:1800});
+        data = await aiRequest({model:aiEffModel(), messages:[{role:'system', content:aiSystemPrompt()}, ...aiHistory], tools:AI_TOOLS, tool_choice:'auto', temperature:0.3, max_tokens:1800});
       } finally { think.remove(); }
       const m = data.choices[0].message || {};
-      const calls = (m.tool_calls||[]);
+      const calls = (m.tool_calls||[]).map(tc=>({...tc, id: tc.id || ('call_'+uid()), type:'function'}));
       aiHistory.push({role:'assistant', content:m.content||'', ...(calls.length?{tool_calls:calls}:{})});
       if(m.content && m.content.trim()) aiAdd('assistant', aiMd(m.content));
       if(!calls.length) break;
@@ -1808,7 +1843,7 @@ async function aiRun(){
         if(AI_WRITE.has(c.name) && approved){
           aiAdd('assistant', result.error ? `<span class="ai-bad">✗</span> ${aiEsc(result.error)}` : `<span class="ai-ok">✓</span> ${aiEsc(result.summary||'Done')}`, 'log');
         }
-        aiHistory.push({role:'tool', tool_call_id:c.tc.id, content:JSON.stringify(result).slice(0,12000)});
+        aiHistory.push({role:'tool', tool_call_id:c.tc.id, name:c.name, content:JSON.stringify(result).slice(0,12000)});
       }
     }
   }catch(e){
@@ -1858,12 +1893,16 @@ function aiRenderChips(){
 }
 function aiUpdateModeLabel(){
   const l = $ai('aiModeLabel');
-  l.textContent = !aiReady() ? 'Not connected — open ⚙ Connection' : (aiCfg.mode==='direct' ? 'Direct to OpenRouter · ' : 'Secure proxy · ') + aiCfg.model;
+  l.textContent = !aiReady() ? 'Not connected — open ⚙ Connection' : (aiCfg.mode==='worker' ? 'Secure proxy · ' : 'Manual · ') + (aiCfg.provider==='gemini'?'Google Gemini':'OpenRouter') + ' · ' + aiEffModel();
 }
 function aiFillSettings(){
   $ai('aiMode').value = aiCfg.mode; $ai('aiWorkerUrl').value = aiCfg.workerUrl; $ai('aiToken').value = aiCfg.token;
-  $ai('aiOrKey').value = aiCfg.orKey; $ai('aiModel').value = aiCfg.model; $ai('aiAuto').checked = !!aiCfg.auto;
-  $ai('aiWorkerBox').classList.toggle('hidden', aiCfg.mode!=='worker'); $ai('aiDirectBox').classList.toggle('hidden', aiCfg.mode!=='direct');
+  $ai('aiProvider').value = aiCfg.provider; $ai('aiOrKey').value = aiCfg.orKey; $ai('aiGemKey').value = aiCfg.gemKey;
+  $ai('aiModel').value = aiEffModel(); $ai('aiAuto').checked = !!aiCfg.auto;
+  $ai('aiWorkerBox').classList.toggle('hidden', aiCfg.mode!=='worker'); $ai('aiDirectBox').classList.toggle('hidden', aiCfg.mode==='worker');
+  $ai('aiOrBox').classList.toggle('hidden', aiCfg.provider==='gemini'); $ai('aiGemBox').classList.toggle('hidden', aiCfg.provider!=='gemini');
+  $ai('aiModel').placeholder = AI_MODEL_DEFAULTS[aiCfg.provider];
+  $ai('aiModels').innerHTML = (aiCfg.provider==='gemini' ? ['gemini-flash-latest','gemini-flash-lite-latest','gemini-pro-latest'] : ['anthropic/claude-sonnet-4.5','anthropic/claude-haiku-4.5','openai/gpt-4o-mini','google/gemini-2.5-flash']).map(m=>`<option value="${m}">`).join('');
 }
 function aiOnShow(){ aiFillSettings(); aiUpdateModeLabel(); aiRenderChips(); aiWelcome(); if(!aiReady()) $ai('aiSettings').classList.remove('hidden'); }
 
@@ -1888,18 +1927,20 @@ $ai('aiClearBtn').addEventListener('click', ()=>{
 });
 $ai('aiSettingsBtn').addEventListener('click', ()=>$ai('aiSettings').classList.toggle('hidden'));
 $ai('aiMode').addEventListener('change', ()=>{ aiCfg.mode=$ai('aiMode').value; aiFillSettings(); });
+$ai('aiProvider').addEventListener('change', ()=>{ aiCfg.provider=$ai('aiProvider').value; aiCfg.model=''; aiFillSettings(); });
 $ai('aiAuto').addEventListener('change', function(){
   if(this.checked && !confirm('Auto-approve lets the assistant create and edit invoices, clients, payments and expenses without asking first. It can never delete anything. Turn on?')){ this.checked=false; return; }
   aiCfg.auto = this.checked; aiSaveCfg(); toast(aiCfg.auto?'Auto-approve ON':'Auto-approve off');
 });
 function aiReadSettings(){
   aiCfg.mode = $ai('aiMode').value; aiCfg.workerUrl = $ai('aiWorkerUrl').value.trim(); aiCfg.token = $ai('aiToken').value.trim();
-  aiCfg.orKey = $ai('aiOrKey').value.trim(); aiCfg.model = $ai('aiModel').value.trim() || AI_DEFAULTS.model;
+  aiCfg.provider = $ai('aiProvider').value; aiCfg.orKey = $ai('aiOrKey').value.trim(); aiCfg.gemKey = $ai('aiGemKey').value.trim();
+  aiCfg.model = $ai('aiModel').value.trim(); aiCfg.model = aiEffModel(); $ai('aiModel').value = aiCfg.model;
 }
 $ai('aiSaveCfg').addEventListener('click', ()=>{ aiReadSettings(); aiSaveCfg(); aiUpdateModeLabel(); toast('AI settings saved'); if(aiReady()) $ai('aiSettings').classList.add('hidden'); });
 $ai('aiTestBtn').addEventListener('click', async ()=>{
   aiReadSettings(); const out = $ai('aiTestOut'); out.textContent = 'Testing…';
-  try{ const d = await aiRequest({model:aiCfg.model, messages:[{role:'user',content:'Reply with the single word: OK'}], max_tokens:10}); out.textContent = '✓ Connected — model replied: '+String(d.choices[0].message.content||'').trim().slice(0,40); aiSaveCfg(); aiUpdateModeLabel(); }
+  try{ const d = await aiRequest({model:aiEffModel(), messages:[{role:'user',content:'Reply with the single word: OK'}], max_tokens:20}); out.textContent = '✓ Connected — model replied: '+String(d.choices[0].message.content||'').trim().slice(0,40); aiSaveCfg(); aiUpdateModeLabel(); }
   catch(e){ out.textContent = '✗ '+(e.message||e); }
 });
 
