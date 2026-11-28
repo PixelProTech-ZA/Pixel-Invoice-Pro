@@ -1766,7 +1766,7 @@ async function aiRequest(body){
   const prov = aiCfg.provider==='gemini' ? 'gemini' : 'openrouter';
   let url, headers = {'Content-Type':'application/json'}, payload = body;
   if(aiCfg.mode==='worker'){
-    url = (aiCfg.workerUrl||'').trim();
+    url = (aiCfg.workerUrl||AI_DEFAULTS.workerUrl).trim();
     if(!/^https:\/\/\S+$/.test(url)) throw new Error('The Worker URL is missing or invalid. It must start with https:// and have no spaces.');
     if(aiCfg.token) headers['X-App-Token'] = aiCfg.token;
     payload = {...body, provider:prov};
@@ -1791,7 +1791,7 @@ async function aiRequest(body){
   if(!data.choices || !data.choices[0]) throw new Error('Empty response from the model. Try again or pick another model.');
   return data;
 }
-function aiReady(){ return aiCfg.mode==='worker' ? !!aiCfg.workerUrl : (aiCfg.provider==='gemini' ? !!aiCfg.gemKey : !!aiCfg.orKey); }
+function aiReady(){ return aiCfg.mode==='worker' ? true : (aiCfg.provider==='gemini' ? !!aiCfg.gemKey : !!aiCfg.orKey); }
 function aiTrimHistory(){
   while(aiHistory.length>40){ aiHistory.shift(); while(aiHistory.length && !(aiHistory[0].role==='user')) aiHistory.shift(); }
 }
@@ -1896,7 +1896,7 @@ function aiUpdateModeLabel(){
   l.textContent = !aiReady() ? 'Not connected — open ⚙ Connection' : (aiCfg.mode==='worker' ? 'Secure proxy · ' : 'Manual · ') + (aiCfg.provider==='gemini'?'Google Gemini':'OpenRouter') + ' · ' + aiEffModel();
 }
 function aiFillSettings(){
-  $ai('aiMode').value = aiCfg.mode; $ai('aiWorkerUrl').value = aiCfg.workerUrl; $ai('aiToken').value = aiCfg.token;
+  $ai('aiMode').value = aiCfg.mode; $ai('aiWorkerUrl').value = aiCfg.workerUrl || AI_DEFAULTS.workerUrl; $ai('aiToken').value = aiCfg.token;
   $ai('aiProvider').value = aiCfg.provider; $ai('aiOrKey').value = aiCfg.orKey; $ai('aiGemKey').value = aiCfg.gemKey;
   $ai('aiModel').value = aiEffModel(); $ai('aiAuto').checked = !!aiCfg.auto;
   $ai('aiWorkerBox').classList.toggle('hidden', aiCfg.mode!=='worker'); $ai('aiDirectBox').classList.toggle('hidden', aiCfg.mode==='worker');
@@ -1933,7 +1933,7 @@ $ai('aiAuto').addEventListener('change', function(){
   aiCfg.auto = this.checked; aiSaveCfg(); toast(aiCfg.auto?'Auto-approve ON':'Auto-approve off');
 });
 function aiReadSettings(){
-  aiCfg.mode = $ai('aiMode').value; aiCfg.workerUrl = $ai('aiWorkerUrl').value.trim(); aiCfg.token = $ai('aiToken').value.trim();
+  aiCfg.mode = $ai('aiMode').value; aiCfg.workerUrl = $ai('aiWorkerUrl').value.trim() || AI_DEFAULTS.workerUrl; aiCfg.token = $ai('aiToken').value.trim();
   aiCfg.provider = $ai('aiProvider').value; aiCfg.orKey = $ai('aiOrKey').value.trim(); aiCfg.gemKey = $ai('aiGemKey').value.trim();
   aiCfg.model = $ai('aiModel').value.trim(); aiCfg.model = aiEffModel(); $ai('aiModel').value = aiCfg.model;
 }
@@ -1943,6 +1943,14 @@ $ai('aiTestBtn').addEventListener('click', async ()=>{
   try{ const d = await aiRequest({model:aiEffModel(), messages:[{role:'user',content:'Reply with the single word: OK'}], max_tokens:20}); out.textContent = '✓ Connected — model replied: '+String(d.choices[0].message.content||'').trim().slice(0,40); aiSaveCfg(); aiUpdateModeLabel(); }
   catch(e){ out.textContent = '✗ '+(e.message||e); }
 });
+
+/* One-time setup link: https://…/Pixel-Invoice-Pro/#ai=TOKEN  (hash never leaves the browser) */
+(function aiSetupFromLink(){
+  const m = /^#ai=([A-Za-z0-9_-]{16,128})$/.exec(location.hash); if(!m) return;
+  Object.assign(aiCfg, {mode:'worker', workerUrl:AI_DEFAULTS.workerUrl, token:m[1], provider:'openrouter', orKey:'', model:'openai/gpt-4o-mini'});
+  aiSaveCfg(); history.replaceState(null,'',location.pathname+location.search);
+  setTimeout(()=>{ navigate('ai'); $ai('aiSettings').classList.remove('hidden'); $ai('aiTestBtn').click(); },0);
+})();
 
 /* ===================== RENDER ALL ===================== */
 function renderAll(){
