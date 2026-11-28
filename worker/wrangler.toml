@@ -1,0 +1,6 @@
+name = "pixel-ai"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+
+[vars]
+ALLOWED_ORIGINS = "https://pixelprotech-za.github.io"
