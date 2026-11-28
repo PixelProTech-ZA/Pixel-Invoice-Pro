@@ -1555,8 +1555,13 @@ function aiSystemPrompt(){
   const inv = [...state.invoices].sort((a,b)=>b.issueDate.localeCompare(a.issueDate)).slice(0,50).map(aiDocRow);
   const quo = [...state.quotes].sort((a,b)=>b.issueDate.localeCompare(a.issueDate)).slice(0,20).map(aiDocRow);
   const prods = state.products.slice(0,60).map(p=>({name:p.name, price:p.price, tax:p.tax}));
+  const noData = !state.clients.length && !state.invoices.length && !state.quotes.length;
+  const dataStatus = noData ? `
+DATA STATUS: This browser currently holds NO business records (0 clients, 0 invoices, 0 quotes). The app stores data per browser, so the user may be in a private/incognito window, a different browser or device, or may have cleared site data. NEVER say nobody owes them money, that they have no overdue invoices, or that their cash flow is fine — you simply cannot see any records here. Say that plainly, and tell them to import a JSON backup (Backups page) in this browser, or open the app in the browser where their invoices live, or create their first client/invoice with you now.
+` : '';
   return `You are the AI assistant inside Pixel Invoice Pro, an invoicing app used by ${b.name||'a small business'}. You are an expert in invoicing, quotes, receipts, payment terms, VAT/sales tax, cash flow and getting paid — and you can ACT inside the app using tools.
 
+${dataStatus}
 TODAY: ${t}. Default currency: ${b.currency}. Default tax rate: ${b.taxRate}%. Invoice prefix: ${b.prefix}. The owner is based in southern Africa (South Africa/Namibia/Botswana are common currencies here).
 
 HOW TO WORK
@@ -1566,6 +1571,7 @@ HOW TO WORK
 - Write actions may need the user's approval; if one is declined, don't retry — ask what to change.
 - You cannot send email or WhatsApp yourself. For "send/chase/remind", write the message and use prepare_message, which gives the user a one-tap Send button. Never claim something was sent.
 - You cannot delete anything. If asked, tell the user to do it from the relevant page.
+- For casual or short messages ("you good", "thanks", "ok"), answer in one natural line and then suggest ONE specific next step drawn from their actual data (e.g. the largest overdue invoice) — never a generic "let me know if you need anything".
 - After actions, confirm in one or two lines with the document number and total. Be concise, warm, practical. Use short lists, NO markdown tables, and format money with the right currency symbol.
 - Invoices and quotes have separate number sequences with the same prefix, so a number can exist as both. Pass type when it matters.
 - Statuses: ${AI_STATUSES.join(', ')}. "effective_status: overdue" in the data means it is past due but still marked sent/pending/partial; offer to mark it overdue when relevant.
@@ -1754,7 +1760,7 @@ function aiHint(status, msg){
   if(m.includes('origin not allowed')) return 'Open the app from https://pixelprotech-za.github.io — the Worker only accepts that address.';
   if(m.includes('missing') && m.includes('_api_key')) return 'The Worker has no key for '+prov+'. Run: npx wrangler secret put '+(aiCfg.provider==='gemini'?'GEMINI_API_KEY':'OPENROUTER_API_KEY');
   if(status===401) return prov+' rejected the key. It is wrong, expired, or belongs to a different provider.';
-  if(status===402) return 'Out of credit on '+prov+'. Raise the key limit or add credit, or switch to a free model.';
+  if(status===402) return 'The '+prov+' key is out of credit (or at its spending limit). Top up at openrouter.ai/credits, raise the key limit, or pick a cheaper model such as openai/gpt-4o-mini.';
   if(status===403) return 'Access refused. The key may be restricted, or '+prov+' is not available in your region.';
   if(status===404) return 'Model not found. Check the model name for '+prov+'.';
   if(status===400) return 'The request was refused — usually a wrong model name for '+prov+'.';
@@ -1762,7 +1768,7 @@ function aiHint(status, msg){
   if(status>=500) return prov+' had a server problem. Try again shortly.';
   return '';
 }
-async function aiRequest(body){
+async function aiRequest(body, _retried){
   const prov = aiCfg.provider==='gemini' ? 'gemini' : 'openrouter';
   let url, headers = {'Content-Type':'application/json'}, payload = body;
   if(aiCfg.mode==='worker'){
@@ -1785,6 +1791,13 @@ async function aiRequest(body){
     let m = data && data.error ? (data.error.message || data.error) : txt.slice(0,200);
     if(Array.isArray(data) && data[0] && data[0].error) m = data[0].error.message;   // Gemini sometimes wraps errors in an array
     m = typeof m==='string' ? m : JSON.stringify(m);
+    /* 402 "can only afford N tokens": the key still has a little credit, just not enough for the requested reply size.
+       Retry once with a smaller max_tokens instead of failing. Under ~250 tokens it is genuinely out of credit. */
+    if(res.status===402 && !_retried){
+      const mm = /can only afford (\d+)/i.exec(m), afford = mm ? parseInt(mm[1],10) : 0;
+      if(afford>=250 && (body.max_tokens||0) > afford) return aiRequest({...body, max_tokens: afford-20}, true);
+    }
+    m = m.replace(/https?:\/\/\S+/g,'').replace(/(to increase,?\s*)?visit\s*\.?$/i,'').replace(/\s+/g,' ').trim();   // never show raw provider/key URLs in the chat
     const h = aiHint(res.status, m);
     throw new Error((res.status?`(${res.status}) `:'') + (h ? h+' — ' : '') + m.slice(0,220));
   }
@@ -1886,7 +1899,8 @@ const AI_CHIPS = [
 ];
 function aiWelcome(){
   if($ai('aiChat').children.length) return;
-  aiAdd('assistant', `<b>Hi — I'm your invoicing assistant.</b><br>Ask me anything about invoices, VAT, payment terms or getting paid. I can also <b>do the work</b>: create invoices and quotes, add clients, record payments, log expenses from a photo, and write reminders ready to send.<br><span class="small">Try: “Invoice Acme for 3 hours of design at 450 an hour, due in 7 days.”</span>`, 'ai-welcome');
+  aiAdd('assistant', `<b>Hi — I'm your invoicing assistant.</b><br>Ask me anything about invoices, VAT, payment terms or getting paid. I can also <b>do the work</b>: create invoices and quotes, add clients, record payments, log expenses from a photo, and write reminders ready to send.<br><span class="small">Try: “Invoice Acme for 3 hours of design at 450 an hour, due in 7 days.”</span>`
+    + ((!state.clients.length && !state.invoices.length && !state.quotes.length) ? `<br><br><b>Heads-up:</b> this browser has no invoices or clients yet, so I can't see your real numbers. Data is stored per browser — in a private window or a different browser it starts empty. Use <b>Backups → Import JSON Backup</b> here, or open the app in the browser where your invoices live.` : ''), 'ai-welcome');
 }
 function aiRenderChips(){
   $ai('aiChips').innerHTML = AI_CHIPS.map((c,i)=>`<button class="ai-chip" data-i="${i}">${aiEsc(c.t)}</button>`).join('');
